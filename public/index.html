@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>¡Got Five! Online</title>
+  <style>
+    :root {
+      --bg: #12151c; --panel: #1c212c; --text: #f1f5f9; --muted: #94a3b8;
+      --verde: #22c55e; --rosa: #ec4899; --azul: #3b82f6; --rojo: #ef4444; --naranja: #f97316;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 16px; }
+    .container { max-width: 1100px; margin: 0 auto; }
+    .card { background: var(--panel); border-radius: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid #2d3545; }
+    h1, h2, h3 { margin: 0 0 12px; }
+    button { background: #3b82f6; color: white; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #334155; }
+    button.danger { background: #dc2626; }
+    input { padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; }
+
+    /* Fichas */
+    .hand { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .tile {
+      width: 58px; height: 82px; border-radius: 8px; display: flex; flex-direction: column;
+      align-items: center; justify-content: space-between; padding: 6px; font-weight: 800;
+      border: 2px solid rgba(255,255,255,0.25); transition: transform 0.2s; position: relative;
+    }
+    .tile.tilted { transform: rotate(-11deg); border-color: #facc15; }
+    .tile.revealed { outline: 2px dashed #fff; }
+    .tile.clickable { cursor: pointer; }
+    .tile.clickable:hover { transform: translateY(-4px); }
+    .tile-num { font-size: 1.4rem; }
+    .tile-pts { font-size: 0.75rem; letter-spacing: 1px; }
+
+    .verde { background: #15803d; }
+    .rosa { background: #be185d; }
+    .azul { background: #1d4ed8; }
+    .rojo { background: #b91c1c; }
+    .naranja { background: #c2410c; }
+    .facedown { background: #283142; color: #64748b; }
+
+    .center-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
+    .center-grid .tile { width: 100%; height: 68px; }
+
+    /* Cuadrícula de deducción */
+    .deduction-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; }
+    .cell {
+      padding: 6px 2px; text-align: center; border-radius: 4px; font-size: 0.8rem;
+      font-weight: bold; cursor: pointer; user-select: none; border: 1px solid rgba(255,255,255,0.15);
+    }
+    .cell.crossed { opacity: 0.2; text-decoration: line-through; }
+    .log-box { background: #0f172a; padding: 10px; border-radius: 8px; font-size: 0.9rem; color: #cbd5e1; }
+    .badge { background: #f59e0b; color: #000; padding: 2px 8px; border-radius: 99px; font-size: 0.8rem; font-weight: bold; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>🎲 ¡Got Five! — Multijugador Privado</h1>
+
+  <!-- LOBBY -->
+  <div id="lobby" class="card">
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+      <input id="playerName" placeholder="Tu nombre" maxlength="14" />
+      <button onclick="createRoom()">Crear Sala</button>
+      <span style="color:var(--muted)">o</span>
+      <input id="roomInput" placeholder="Código (ej. ABCD)" maxlength="4" style="width:130px; text-transform:uppercase;" />
+      <button class="secondary" onclick="joinRoom()">Unirse</button>
+    </div>
+    <p id="lobbyError" style="color:#f87171; margin:8px 0 0;"></p>
+  </div>
+
+  <!-- SALA DE ESPERA -->
+  <div id="waitingRoom" class="card" style="display:none;">
+    <h2>Sala: <span id="displayCode" style="color:#60a5fa;"></span></h2>
+    <p>Comparte este código con tus amigos (2 a 4 jugadores):</p>
+    <ul id="playerList"></ul>
+    <button id="startBtn" onclick="send({ type: 'START_GAME' })" style="display:none;">Iniciar Partida</button>
+  </div>
+
+  <!-- TABLERO DE JUEGO -->
+  <div id="gameBoard" style="display:none;">
+    <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+      <div>
+        <span id="turnStatus" class="badge">Esperando...</span>
+        <span id="stepHint" style="margin-left:10px; color:var(--muted);"></span>
+      </div>
+      <div id="actionButtons" style="display:none; gap:8px;">
+        <button onclick="send({ type: 'ACTION_CLASSIFY' })">📥 Clasificar en mi atril</button>
+        <button class="secondary" onclick="toggleCompareMode()">🔍 Comparar con una mía</button>
+        <button class="danger" onclick="openGuessPrompt()">🎯 ¡Got Five! (Adivinar)</button>
+      </div>
+    </div>
+
+    <div class="log-box" id="gameLog"></div>
+
+    <!-- RIVALES -->
+    <div id="opponentsArea" style="margin-top:16px;"></div>
+
+    <!-- MI ATRIL PRIVADO -->
+    <div class="card" style="border-color:#3b82f6;">
+      <h3>🔒 Tu Atril Privado (ordenado de menor a mayor →)</h3>
+      <div id="myHand" class="hand"></div>
+    </div>
+
+    <!-- CENTRO -->
+    <div class="card">
+      <h3>🃏 Fichas del Centro (haz clic en una boca abajo en tu turno)</h3>
+      <div id="centerDeck" class="center-grid"></div>
+    </div>
+
+    <!-- HOJA PRIVADA DE DEDUCCIÓN -->
+    <div class="card">
+      <h3>📝 Tu Hoja Secreta de Deducción (haz clic para tachar descartes)</h3>
+      <div id="deductionGrid" class="deduction-grid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${protocol}//${location.host}`);
+  let state = null;
+  let compareMode = false;
+  const crossedOut = new Set();
+
+  function send(payload) {
+    ws.send(JSON.stringify(payload));
+  }
+
+  function createRoom() {
+    const name = document.getElementById('playerName').value.trim() || 'Anfitrión';
+    send({ type: 'CREATE_ROOM', name });
+  }
+
+  function joinRoom() {
+    const name = document.getElementById('playerName').value.trim() || 'Invitado';
+    const code = document.getElementById('roomInput').value.trim();
+    send({ type: 'JOIN_ROOM', name, code });
+  }
+
+  function toggleCompareMode() {
+    compareMode = !compareMode;
+    render();
+  }
+
+  function openGuessPrompt() {
+    const me = state.players.find(p => p.isMe);
+    const input = prompt(`Escribe tus ${me.hand.length} números en orden separados por coma (ej: 4, 15, 23, 41, 58):`);
+    if (!input) return;
+    const guesses = input.split(',').map(n => n.trim());
+    if (guesses.length !== me.hand.length) return alert(`Debes escribir exactamente ${me.hand.length} números.`);
+    send({ type: 'GUESS_HAND', guesses });
+  }
+
+  function initDeductionGrid() {
+    const grid = document.getElementById('deductionGrid');
+    const colors = ['verde', 'rosa', 'azul', 'rojo', 'naranja'];
+    grid.innerHTML = '';
+    for (let i = 1; i <= 60; i++) {
+      const color = colors[Math.floor((i - 1) / 12)];
+      const div = document.createElement('div');
+      div.className = `cell ${color}`;
+      div.textContent = i;
+      div.onclick = () => {
+        div.classList.toggle('crossed');
+        crossedOut.has(i) ? crossedOut.delete(i) : crossedOut.add(i);
+      };
+      grid.appendChild(div);
+    }
+  }
+
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.type === 'ERROR') {
+      document.getElementById('lobbyError').textContent = msg.message;
+      return;
+    }
+    if (msg.type === 'STATE_UPDATE') {
+      state = msg;
+      compareMode = false;
+      render();
+    }
+  };
+
+  function render() {
+    if (!state) return;
+    document.getElementById('lobby').style.display = 'none';
+
+    if (!state.started) {
+      document.getElementById('waitingRoom').style.display = 'block';
+      document.getElementById('displayCode').textContent = state.roomCode;
+      document.getElementById('playerList').innerHTML = state.players.map(p => `<li>${p.name} ${p.isMe ? '(Tú)' : ''}</li>`).join('');
+      const amHost = state.players[0]?.isMe;
+      document.getElementById('startBtn').style.display = (amHost && state.players.length >= 2) ? 'inline-block' : 'none';
+      return;
+    }
+
+    document.getElementById('waitingRoom').style.display = 'none';
+    document.getElementById('gameBoard').style.display = 'block';
+
+    const currentPlayer = state.players[state.turnIndex];
+    document.getElementById('turnStatus').textContent = state.winner
+      ? `🏆 Ganador: ${state.winner}`
+      : (state.isMyTurn ? '🟢 ES TU TURNO' : `⏳ Turno de ${currentPlayer.name}`);
+
+    const hints = {
+      FLIP: 'Paso 1: Elige una ficha boca abajo del centro para voltearla.',
+      ACTION: compareMode
+        ? 'Haz clic en una de TUS fichas ocultas para comparar puntos.'
+        : 'Paso 2: Elige Clasificar la ficha volteada o Comparar sus puntos.',
+      GAMEOVER: 'Partida finalizada.'
+    };
+    document.getElementById('stepHint').textContent = state.isMyTurn ? hints[state.step] : '';
+    document.getElementById('actionButtons').style.display = (state.isMyTurn && state.step === 'ACTION') ? 'flex' : 'none';
+    document.getElementById('gameLog').innerHTML = state.log.map(l => `<div>• ${l}</div>`).join('');
+
+    // Renderizar Rivales
+    const opponentsArea = document.getElementById('opponentsArea');
+    opponentsArea.innerHTML = state.players.filter(p => !p.isMe).map(op => `
+      <div class="card">
+        <h3>👤 ${op.name} ${op.eliminated ? '(Eliminado)' : ''}</h3>
+        <div class="hand">
+          ${op.hand.map(t => `
+            <div class="tile ${t.color} ${t.tilted ? 'tilted' : ''} ${t.revealed ? 'revealed' : ''}">
+              <span class="tile-pts">${'★'.repeat(t.points)}</span>
+              <span class="tile-num">${t.number !== null ? t.number : '?'}</span>
+              <span style="font-size:0.65rem;">${t.revealed ? 'PÚBLICA' : 'OCULTA'}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `).join('');
+
+    // Renderizar Mi Atril
+    const me = state.players.find(p => p.isMe);
+    document.getElementById('myHand').innerHTML = me.hand.map((t, idx) => `
+      <div class="tile ${t.color} ${t.tilted ? 'tilted' : ''} ${t.revealed ? 'revealed' : ''} ${compareMode && !t.revealed ? 'clickable' : ''}"
+           onclick="${compareMode && !t.revealed ? `send({ type: 'ACTION_COMPARE', handIndex: ${idx} })` : ''}">
+        <span class="tile-pts">${'★'.repeat(t.points)}</span>
+        <span class="tile-num">${t.number}</span>
+        <span style="font-size:0.65rem;">${t.revealed ? 'CLASIF.' : (t.tilted ? 'INCLINADA' : `#${idx + 1}`)}</span>
+      </div>
+    `).join('');
+
+    // Renderizar Centro
+    document.getElementById('centerDeck').innerHTML = state.centerDeck.map(t => `
+      <div class="tile ${t.faceUp ? t.color : 'facedown'} ${!t.faceUp && state.isMyTurn && state.step === 'FLIP' ? 'clickable' : ''}"
+           onclick="${!t.faceUp && state.isMyTurn && state.step === 'FLIP' ? `send({ type: 'FLIP_CENTER', index: ${t.index} })` : ''}">
+        <span class="tile-pts">${t.faceUp ? '★'.repeat(t.points) : ''}</span>
+        <span class="tile-num">${t.faceUp ? t.number : '?'}</span>
+      </div>
+    `).join('');
+  }
+
+  initDeductionGrid();
+</script>
+</body>
+</html>
