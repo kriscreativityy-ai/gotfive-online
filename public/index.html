@@ -20,7 +20,6 @@
     button.danger { background: #dc2626; }
     input { padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; }
 
-    /* Fichas */
     .hand { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .tile {
       width: 58px; height: 82px; border-radius: 8px; display: flex; flex-direction: column;
@@ -44,7 +43,6 @@
     .center-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
     .center-grid .tile { width: 100%; height: 68px; }
 
-    /* Cuadrícula de deducción */
     .deduction-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; }
     .cell {
       padding: 6px 2px; text-align: center; border-radius: 4px; font-size: 0.8rem;
@@ -59,19 +57,17 @@
 <div class="container">
   <h1>🎲 ¡Got Five! — Multijugador Privado</h1>
 
-  <!-- LOBBY -->
   <div id="lobby" class="card">
     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
       <input id="playerName" placeholder="Tu nombre" maxlength="14" />
-      <button onclick="createRoom()">Crear Sala</button>
+      <button id="createBtn" onclick="createRoom()">Crear Sala</button>
       <span style="color:var(--muted)">o</span>
       <input id="roomInput" placeholder="Código (ej. ABCD)" maxlength="4" style="width:130px; text-transform:uppercase;" />
-      <button class="secondary" onclick="joinRoom()">Unirse</button>
+      <button id="joinBtn" class="secondary" onclick="joinRoom()">Unirse</button>
     </div>
-    <p id="lobbyError" style="color:#f87171; margin:8px 0 0;"></p>
+    <p id="lobbyError" style="color:#f87171; margin:8px 0 0;">Conectando con el servidor...</p>
   </div>
 
-  <!-- SALA DE ESPERA -->
   <div id="waitingRoom" class="card" style="display:none;">
     <h2>Sala: <span id="displayCode" style="color:#60a5fa;"></span></h2>
     <p>Comparte este código con tus amigos (2 a 4 jugadores):</p>
@@ -79,7 +75,6 @@
     <button id="startBtn" onclick="send({ type: 'START_GAME' })" style="display:none;">Iniciar Partida</button>
   </div>
 
-  <!-- TABLERO DE JUEGO -->
   <div id="gameBoard" style="display:none;">
     <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
       <div>
@@ -94,23 +89,18 @@
     </div>
 
     <div class="log-box" id="gameLog"></div>
-
-    <!-- RIVALES -->
     <div id="opponentsArea" style="margin-top:16px;"></div>
 
-    <!-- MI ATRIL PRIVADO -->
     <div class="card" style="border-color:#3b82f6;">
       <h3>🔒 Tu Atril Privado (ordenado de menor a mayor →)</h3>
       <div id="myHand" class="hand"></div>
     </div>
 
-    <!-- CENTRO -->
     <div class="card">
       <h3>🃏 Fichas del Centro (haz clic en una boca abajo en tu turno)</h3>
       <div id="centerDeck" class="center-grid"></div>
     </div>
 
-    <!-- HOJA PRIVADA DE DEDUCCIÓN -->
     <div class="card">
       <h3>📝 Tu Hoja Secreta de Deducción (haz clic para tachar descartes)</h3>
       <div id="deductionGrid" class="deduction-grid"></div>
@@ -119,13 +109,59 @@
 </div>
 
 <script>
-  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${protocol}//${location.host}`);
+  let ws = null;
+  let reconnectTimer = null;
   let state = null;
   let compareMode = false;
   const crossedOut = new Set();
 
+  function setLobbyButtonsEnabled(enabled) {
+    document.getElementById('createBtn').disabled = !enabled;
+    document.getElementById('joinBtn').disabled = !enabled;
+  }
+
+  function connectWS() {
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${protocol}//${location.host}`);
+    setLobbyButtonsEnabled(false);
+
+    ws.onopen = () => {
+      document.getElementById('lobbyError').textContent = '';
+      setLobbyButtonsEnabled(true);
+    };
+
+    ws.onerror = () => {
+      document.getElementById('lobbyError').textContent = '⚠️ Error al conectar con el servidor.';
+    };
+
+    ws.onclose = () => {
+      setLobbyButtonsEnabled(false);
+      if (!state) {
+        document.getElementById('lobbyError').textContent = '⏳ Conexión cerrada. Reintentando...';
+      }
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(connectWS, 2000);
+    };
+
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'ERROR') {
+        document.getElementById('lobbyError').textContent = msg.message;
+        return;
+      }
+      if (msg.type === 'STATE_UPDATE') {
+        state = msg;
+        compareMode = false;
+        render();
+      }
+    };
+  }
+
   function send(payload) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      document.getElementById('lobbyError').textContent = '⏳ Aún conectando con el servidor, espera un segundo.';
+      return;
+    }
     ws.send(JSON.stringify(payload));
   }
 
@@ -171,19 +207,6 @@
     }
   }
 
-  ws.onmessage = (event) => {
-    const msg = JSON.parse(event.data);
-    if (msg.type === 'ERROR') {
-      document.getElementById('lobbyError').textContent = msg.message;
-      return;
-    }
-    if (msg.type === 'STATE_UPDATE') {
-      state = msg;
-      compareMode = false;
-      render();
-    }
-  };
-
   function render() {
     if (!state) return;
     document.getElementById('lobby').style.display = 'none';
@@ -216,7 +239,6 @@
     document.getElementById('actionButtons').style.display = (state.isMyTurn && state.step === 'ACTION') ? 'flex' : 'none';
     document.getElementById('gameLog').innerHTML = state.log.map(l => `<div>• ${l}</div>`).join('');
 
-    // Renderizar Rivales
     const opponentsArea = document.getElementById('opponentsArea');
     opponentsArea.innerHTML = state.players.filter(p => !p.isMe).map(op => `
       <div class="card">
@@ -233,7 +255,6 @@
       </div>
     `).join('');
 
-    // Renderizar Mi Atril
     const me = state.players.find(p => p.isMe);
     document.getElementById('myHand').innerHTML = me.hand.map((t, idx) => `
       <div class="tile ${t.color} ${t.tilted ? 'tilted' : ''} ${t.revealed ? 'revealed' : ''} ${compareMode && !t.revealed ? 'clickable' : ''}"
@@ -244,7 +265,6 @@
       </div>
     `).join('');
 
-    // Renderizar Centro
     document.getElementById('centerDeck').innerHTML = state.centerDeck.map(t => `
       <div class="tile ${t.faceUp ? t.color : 'facedown'} ${!t.faceUp && state.isMyTurn && state.step === 'FLIP' ? 'clickable' : ''}"
            onclick="${!t.faceUp && state.isMyTurn && state.step === 'FLIP' ? `send({ type: 'FLIP_CENTER', index: ${t.index} })` : ''}">
@@ -255,6 +275,7 @@
   }
 
   initDeductionGrid();
+  connectWS();
 </script>
 </body>
 </html>
